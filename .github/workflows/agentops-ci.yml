@@ -1,0 +1,44 @@
+name: AgentOps CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  automated-tests:
+    name: Automated Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify repository checkout
+        run: |
+          git rev-parse --verify HEAD
+          echo "Repository checkout successful"
+
+      - name: Validate documentation
+        run: |
+          if [ -d docs ]; then
+            find docs -type f -name "*.md" -empty -print
+            if find docs -type f -name "*.md" -empty | grep -q .; then
+              echo "Empty documentation files detected"
+              exit 1
+            fi
+          fi
+          echo "Documentation validation passed"
+
+      - name: Verify Git integrity
+        run: git fsck --no-dangling
+
+      - name: Test summary
+        run: echo "All automated checks passed"
