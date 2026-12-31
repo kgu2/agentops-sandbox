@@ -1,17 +1,21 @@
-name: Deploy components
+name: Deploy to Salesforce
 
 on:
   push:
     branches:
       - main
     paths:
-      - force-app/main/default/lwc/**
+      - force-app/**
   workflow_dispatch:
     inputs:
-      component:
-        description: Folder name of the component to deploy again
+      path:
+        description: File or component folder to deploy again, for example force-app/main/default/lwc/hello
         required: true
         type: string
+      overwrite:
+        description: Replace changes that exist only in Salesforce
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -23,12 +27,14 @@ concurrency:
 jobs:
   # Repository code runs only in this job. It has no access to the Salesforce key.
   check:
-    name: Check components
+    name: Check changes
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      components: ${{ steps.changed.outputs.components }}
+      sources: ${{ steps.changed.outputs.sources }}
+      tests: ${{ steps.changed.outputs.tests }}
+      skipped: ${{ steps.changed.outputs.skipped }}
 
     steps:
       - name: Checkout repository
@@ -37,38 +43,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: List components to deploy
-        id: changed
-        shell: bash
-        env:
-          BEFORE: ${{ github.event.before }}
-          REQUESTED: ${{ inputs.component }}
-        run: |
-          root=force-app/main/default/lwc
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            names=$REQUESTED
-          else
-            git cat-file -e "$BEFORE^{commit}" 2>/dev/null || BEFORE=HEAD^
-            names=$(git diff --name-only "$BEFORE" HEAD -- "$root" ":(exclude,glob)$root/*/__tests__/**" | cut -d/ -f5 | sort -u)
-          fi
-          found=()
-          while IFS= read -r name; do
-            [[ -n "$name" ]] || continue
-            [[ "$name" =~ ^[a-z][A-Za-z0-9_]{0,39}$ ]] || { echo "Skipped an entry that is not a component"; continue; }
-            if [[ -f "$root/$name/$name.js-meta.xml" ]]; then
-              found+=("$name")
-            else
-              echo "::warning::$name is not in the repository. Components are never deleted from Salesforce automatically."
-            fi
-          done <<< "$names"
-          echo "Components: ${found[*]:-none}"
-          echo "components=${found[*]}" >> "$GITHUB_OUTPUT"
-
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
+
+      # Everything in force-app, except access settings and deletions.
+      - name: List what to deploy
+        id: changed
+        env:
+          BEFORE: ${{ github.event.before }}
+          REQUESTED: ${{ inputs.path }}
+        run: node .github/scripts/deploy.mjs plan
 
       - name: Install dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -82,7 +69,7 @@ jobs:
   deploy:
     name: Deploy to Salesforce
     needs: check
-    if: needs.check.outputs.components != ''
+    if: needs.check.outputs.sources != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: salesforce-dev
@@ -94,6 +81,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Node
@@ -127,18 +115,45 @@ jobs:
             { echo "::error::Signed in to an unexpected org"; exit 1; }
           echo "Signed in to the expected org"
 
+      # Stop before replacing a change that somebody made in Salesforce.
+      - name: Compare with Salesforce
+        if: inputs.overwrite != true
+        shell: bash
+        env:
+          SOURCES: ${{ needs.check.outputs.sources }}
+        run: |
+          copy="$RUNNER_TEMP/org"
+          mkdir "$copy"
+          git archive HEAD | tar -x -C "$copy"
+          args=()
+          while IFS= read -r path; do args+=(--source-dir "$path"); done < <(jq -r '.[]' <<< "$SOURCES")
+          (cd "$copy" && sf project retrieve start --target-org target "${args[@]}" --wait 10 --json > retrieve.json 2>/dev/null) || true
+          sf data query --target-org target --use-tooling-api --json \
+            --query "SELECT StartDate, CompletedDate FROM DeployRequest WHERE Status = 'Succeeded' AND CheckOnly = false ORDER BY CompletedDate DESC LIMIT 200" \
+            > "$copy/deployments.json" 2>/dev/null || true
+          node .github/scripts/deploy.mjs compare "$copy"
+
       - name: Dry run, then deploy
         shell: bash
         env:
-          COMPONENTS: ${{ needs.check.outputs.components }}
+          SOURCES: ${{ needs.check.outputs.sources }}
+          TESTS: ${{ needs.check.outputs.tests }}
+          SKIPPED: ${{ needs.check.outputs.skipped }}
         run: |
           args=()
-          for name in $COMPONENTS; do args+=(--source-dir "force-app/main/default/lwc/$name"); done
+          while IFS= read -r path; do args+=(--source-dir "$path"); done < <(jq -r '.[]' <<< "$SOURCES")
+          if [[ "$TESTS" != '[]' ]]; then
+            args+=(--test-level RunSpecifiedTests)
+            while IFS= read -r name; do args+=(--tests "$name"); done < <(jq -r '.[]' <<< "$TESTS")
+          fi
           run() {
             local out="$RUNNER_TEMP/result.json" code=0
             sf project deploy start --target-org target "${args[@]}" "$@" --wait 15 --json > "$out" 2>/dev/null || code=$?
+            # Test messages can contain data, so print only which test failed.
             jq -r '"Status: \(.result.status // "Failed")  Deployment: \(.result.id // "none")",
-              ([.result.details.componentFailures // []] | flatten | .[] | "Problem in \(.fullName): \(.problem)")' "$out" ||
+              ([.result.details.componentFailures // []] | flatten | .[] | "Problem in \(.fullName): \(.problem)"),
+              ([.result.details.runTestResult.failures // []] | flatten | .[] | "Failed test: \(.name).\(.methodName)"),
+              ([.result.details.runTestResult.codeCoverageWarnings // []] | flatten | .[] | "Coverage: \(.message)")' "$out" ||
               echo "No readable result"
             [[ "$code" == 0 ]] && jq -e '.result.success == true' "$out" > /dev/null
           }
@@ -148,7 +163,8 @@ jobs:
           run || { echo "::error::The deployment failed."; exit 1; }
           {
             echo "### Deployed to Salesforce"
-            echo "- Components: $COMPONENTS"
+            jq -r '.[] | "- " + .' <<< "$SOURCES"
             echo "- Commit: $GITHUB_SHA"
             echo "- Deployment: $(jq -r .result.id "$RUNNER_TEMP/result.json")"
+            [[ "$SKIPPED" == '[]' ]] || { echo; echo "### Not deployed"; jq -r '.[] | "- " + .' <<< "$SKIPPED"; }
           } >> "$GITHUB_STEP_SUMMARY"
