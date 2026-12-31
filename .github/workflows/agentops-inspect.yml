@@ -617,7 +617,51 @@ jobs:
             }
             return op;
           }
-          async function validate(plan, encoded) {
+          // QA files are declarative inputs. The app sees only module arguments,
+          // never the expected result, test files, runner environment or credentials.
+          const probe = [
+            "const [file,input]=process.argv.slice(1);",
+            "const emit=process.stdout.write.bind(process.stdout), encode=JSON.stringify;",
+            "const args=JSON.parse(input);",
+            "import(require('node:url').pathToFileURL(require('node:path').resolve(file)).href).then(async m=>{",
+            "const result=typeof m.default==='function'?await m.default(...args):args.length?undefined:m.default;",
+            "if(result===undefined)throw Error();emit(encode(result));",
+            "}).catch(()=>{process.exitCode=1});"
+          ].join('\n');
+          function prepareQA(plan, encoded, files) {
+            const cases = new Map();
+            const keys = plan.operations.filter(k => /^qa[1-5]$/.test(k));
+            if (!keys.length) {
+              must(!encoded && !plan.testVersion && !plan.testHash);
+              return cases;
+            }
+            must([plan.testVersion, plan.planVersion].every(id => /^068[a-zA-Z0-9]{15}$/.test(id)) &&
+              /^[a-f0-9]{64}$/.test(plan.planHash));
+            const bytes = Buffer.from(encoded, 'base64');
+            must(bytes.length <= 20000 && bytes.toString('base64') === encoded &&
+              crypto.createHash('sha256').update(bytes).digest('hex') === plan.testHash);
+            const tests = JSON.parse(bytes.toString('utf8'));
+            must(tests.schemaVersion === '1' && Array.isArray(tests.files) && tests.files.length === keys.length);
+            const dir = path.join(root, 'qa');
+            fs.mkdirSync(dir);
+            const changed = git(['diff','--cached','--name-only','-z',plan.baseCommit]).split('\0');
+            for (const [index, f] of tests.files.entries()) {
+              const id = 'TC' + (index + 1), key = 'qa' + (index + 1);
+              must(keys[index] === key && f.operation === 'CREATE' && f.originalSha == null &&
+                f.path === 'qa/' + id + '.json' && typeof f.content === 'string');
+              const dest = path.join(dir, id + '.json');
+              fs.writeFileSync(dest, f.content, {flag:'wx'});
+              const t = JSON.parse(fs.readFileSync(dest,'utf8'));
+              must(t.caseId === id && t.operation === key);
+              if (t.capability !== 'module') continue;
+              must(/^[A-Za-z0-9_/-]+\.js$/.test(t.modulePath) && changed.includes(t.modulePath) &&
+                files.includes(t.modulePath) && Array.isArray(JSON.parse(t.inputJson)) &&
+                t.inputJson.length <= 512 && t.expectedJson.length <= 512);
+              cases.set(key,{args:['node','-e',probe,'--',t.modulePath,t.inputJson],expected:JSON.parse(t.expectedJson)});
+            }
+            return cases;
+          }
+          async function validate(plan, encoded, tests) {
             const { versionId, implementationHash, treeSha, stepId, repositoryId, baseCommit, operations } = plan;
             must(
               [versionId, implementationHash, treeSha, stepId, repositoryId, baseCommit].every(
@@ -632,7 +676,7 @@ jobs:
                 Array.isArray(operations) &&
                 operations.length &&
                 new Set(operations).size === operations.length &&
-                operations.every((k) => supported.includes(k)) &&
+                operations.every((k) => supported.includes(k) || /^qa[1-5]$/.test(k)) &&
                 operations.indexOf('install') <= 0
             );
             const evidence = {
@@ -654,6 +698,12 @@ jobs:
               const files = reconstruct(plan, encoded);
               issue = 'Project discovery failed';
               const commands = discover(files);
+              issue = 'QA artifact verification failed';
+              const cases = prepareQA(plan, tests, files);
+              if (plan.testVersion) {
+                for (const key of ['testVersion','testHash','planVersion','planHash']) evidence[key] = plan[key];
+                for (const [key,t] of cases) commands.set(key,t.args);
+              }
               fs.mkdirSync(cache);
               for (const key of operations) {
                 if (!commands.has(key)) {
@@ -687,6 +737,22 @@ jobs:
                   key === 'install' || (installed && key !== 'syntax'),
                   ms
                 );
+                if (cases.has(key) && op.status === 'passed') {
+                  // Exit zero alone cannot establish an acceptance result.
+                  try {
+                    must(!op.truncated && op.stderr === '' && op.stdout !== '[redacted]');
+                    const actual = JSON.parse(op.stdout);
+                    if (!require('node:util').isDeepStrictEqual(actual,cases.get(key).expected)) {
+                      op.status = 'failed';
+                      op.exitCode = 1;
+                      op.stderr = 'QA result mismatch';
+                    }
+                  } catch {
+                    op.status = 'infrastructure';
+                    op.exitCode = null;
+                    op.stderr = 'Unverifiable QA output';
+                  }
+                }
                 op.durationMs = Date.now() - start;
                 rows.push(op);
                 if (key === 'install') {
@@ -711,7 +777,7 @@ jobs:
             let code = 'VALIDATION_INFRASTRUCTURE';
             try {
               const input = JSON.parse(JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH)).inputs.validation);
-              code = await validate(input.plan, input.patch);
+              code = await validate(input.plan, input.patch, input.tests);
             } catch {}
             result.completedAt = new Date().toISOString();
             result.status = code ? 'failure' : 'success';
