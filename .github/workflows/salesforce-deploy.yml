@@ -1,0 +1,154 @@
+name: Deploy components
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - force-app/main/default/lwc/**
+  workflow_dispatch:
+    inputs:
+      component:
+        description: Folder name of the component to deploy again
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: salesforce-dev
+  cancel-in-progress: false
+
+jobs:
+  # Repository code runs only in this job. It has no access to the Salesforce key.
+  check:
+    name: Check components
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      components: ${{ steps.changed.outputs.components }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: List components to deploy
+        id: changed
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          REQUESTED: ${{ inputs.component }}
+        run: |
+          root=force-app/main/default/lwc
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            names=$REQUESTED
+          else
+            git cat-file -e "$BEFORE^{commit}" 2>/dev/null || BEFORE=HEAD^
+            names=$(git diff --name-only "$BEFORE" HEAD -- "$root" ":(exclude,glob)$root/*/__tests__/**" | cut -d/ -f5 | sort -u)
+          fi
+          found=()
+          while IFS= read -r name; do
+            [[ -n "$name" ]] || continue
+            [[ "$name" =~ ^[a-z][A-Za-z0-9_]{0,39}$ ]] || { echo "Skipped an entry that is not a component"; continue; }
+            if [[ -f "$root/$name/$name.js-meta.xml" ]]; then
+              found+=("$name")
+            else
+              echo "::warning::$name is not in the repository. Components are never deleted from Salesforce automatically."
+            fi
+          done <<< "$names"
+          echo "Components: ${found[*]:-none}"
+          echo "components=${found[*]}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Lint components
+        run: npm run lint
+
+      - name: Run component tests
+        run: npm run test:unit -- -- --passWithNoTests
+
+  deploy:
+    name: Deploy to Salesforce
+    needs: check
+    if: needs.check.outputs.components != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: salesforce-dev
+    env:
+      SF_USE_GENERIC_UNIX_KEYCHAIN: true
+      SF_DISABLE_TELEMETRY: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Install Salesforce CLI
+        run: npm install --global --ignore-scripts --no-audit --no-fund @salesforce/cli@2.162.7
+
+      # Logs are public. Print only fixed messages, never raw sign-in output.
+      - name: Sign in to Salesforce
+        shell: bash
+        env:
+          SF_CLIENT_ID: ${{ secrets.SF_CLIENT_ID }}
+          SF_USERNAME: ${{ secrets.SF_USERNAME }}
+          SF_PRIVATE_KEY: ${{ secrets.SF_PRIVATE_KEY }}
+          EXPECTED_ORG: 2a2d4be61027e986018dafc216e0cd5eb3baf6ae0962d1c938d8639fdab47ff1
+        run: |
+          for name in SF_CLIENT_ID SF_USERNAME SF_PRIVATE_KEY; do
+            [[ -n "${!name}" ]] || { echo "::error::The secret $name is missing"; exit 1; }
+          done
+          key="$RUNNER_TEMP/server.key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$SF_PRIVATE_KEY" > "$key")
+          sf org login jwt --client-id "$SF_CLIENT_ID" --jwt-key-file "$key" --username "$SF_USERNAME" \
+            --instance-url https://login.salesforce.com --alias target --json > /dev/null 2>&1 ||
+            { echo "::error::Salesforce sign-in failed. Check the three secrets and the GitHub Deploy app."; exit 1; }
+          org=$(sf org display --target-org target --json 2>/dev/null | jq -r .result.id)
+          [[ "$(printf '%s' "$org" | sha256sum | cut -d' ' -f1)" == "$EXPECTED_ORG" ]] ||
+            { echo "::error::Signed in to an unexpected org"; exit 1; }
+          echo "Signed in to the expected org"
+
+      - name: Dry run, then deploy
+        shell: bash
+        env:
+          COMPONENTS: ${{ needs.check.outputs.components }}
+        run: |
+          args=()
+          for name in $COMPONENTS; do args+=(--source-dir "force-app/main/default/lwc/$name"); done
+          run() {
+            local out="$RUNNER_TEMP/result.json" code=0
+            sf project deploy start --target-org target "${args[@]}" "$@" --wait 15 --json > "$out" 2>/dev/null || code=$?
+            jq -r '"Status: \(.result.status // "Failed")  Deployment: \(.result.id // "none")",
+              ([.result.details.componentFailures // []] | flatten | .[] | "Problem in \(.fullName): \(.problem)")' "$out" ||
+              echo "No readable result"
+            [[ "$code" == 0 ]] && jq -e '.result.success == true' "$out" > /dev/null
+          }
+          echo "Dry run"
+          run --dry-run || { echo "::error::The dry run failed. Salesforce was not changed."; exit 1; }
+          echo "Deploy"
+          run || { echo "::error::The deployment failed."; exit 1; }
+          {
+            echo "### Deployed to Salesforce"
+            echo "- Components: $COMPONENTS"
+            echo "- Commit: $GITHUB_SHA"
+            echo "- Deployment: $(jq -r .result.id "$RUNNER_TEMP/result.json")"
+          } >> "$GITHUB_STEP_SUMMARY"
