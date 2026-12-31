@@ -12,6 +12,15 @@ on:
       target_sha:
         required: true
         type: string
+      source_version:
+        required: false
+        type: string
+      source_hash:
+        required: false
+        type: string
+      artifact:
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -57,28 +66,257 @@ jobs:
           CHECKOUT: ${{ steps.checkout.outcome }}
           INSPECT: ${{ steps.inspect.outcome }}
         run: |
-          cd "$RUNNER_TEMP"
-          status=failure
-          error=INVALID_INPUT
-          if [[ "$VALID" == yes ]]; then
-            if [[ "$EXPECTED" != "$GITHUB_SHA" ]]; then error=REF_CHANGED
-            elif [[ "$CHECKOUT" != success ]]; then error=CHECKOUT_FAILED
-            elif [[ "$ACTUAL" != "$EXPECTED" ]]; then error=SHA_MISMATCH
-            elif [[ "$INSPECT" != success ]]; then error=INSPECTION_FAILED
-            else status=success; error=""
-            fi
-          else
-            RUN=""; EXECUTION=""
-          fi
-          jq -n --arg run "$RUN" --arg correlation "$EXECUTION" --arg id "$GITHUB_RUN_ID" \
-            --arg repo "$GITHUB_REPOSITORY" --arg ref "$GITHUB_REF_NAME" --arg sha "$ACTUAL" \
-            --arg status "$status" --arg start "$START" --arg end "$(date -u +%FT%TZ)" --arg error "$error" \
-            '{runId:$run,correlation:$correlation,workflowRunId:$id,repository:$repo,requestedRef:$ref,
-              checkedOutSha:$sha,status:$status,startedAt:$start,completedAt:$end,errorCode:$error}' > result.json
+          node --input-type=commonjs <<'AGENTOPS_NODE'
+          'use strict';
+          // Trusted workflow code. Never import a module from the checkout.
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+          const {execFileSync} = require('node:child_process');
+          const env = process.env;
+          const out = path.join(env.RUNNER_TEMP, 'inspection');
+          const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+          const read = name => fs.readFileSync(name);
+          const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+          const result = {
+            runId: env.VALID ? env.RUN : '', correlation: env.VALID ? env.EXECUTION : '',
+            workflowRunId: env.GITHUB_RUN_ID, repository: env.GITHUB_REPOSITORY,
+            requestedRef: env.GITHUB_REF_NAME, checkedOutSha: env.ACTUAL || '',
+            startedAt: env.START, status: 'failure', errorCode: 'INVALID_INPUT'
+          };
+          const output = {};
+          let failure = 'INVALID_INPUT';
+          function check(condition, code) {
+            if (!condition) {
+              failure = code;
+              throw new Error();
+            }
+          }
+          function git(args, input, index) {
+            const options = {input, stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 2_000_000,
+              env: {...env, GIT_LITERAL_PATHSPECS: '1', GIT_CONFIG_NOSYSTEM: '1',
+                GIT_CONFIG_GLOBAL: path.join(env.RUNNER_TEMP, 'no-global-config')}};
+            if (index) options.env.GIT_INDEX_FILE = index;
+            return execFileSync('git', ['-c', 'core.autocrlf=false', ...args], options);
+          }
+          function text(bytes) {
+            const s = bytes.toString('utf8');
+            check(Buffer.from(s).equals(bytes), 'INVALID_CONTENT');
+            return s;
+          }
+          function safeText(value) {
+            check(typeof value === 'string' && Buffer.from(value).toString() === value &&
+              !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value) &&
+              !/-----BEGIN [\w ]*PRIVATE KEY|github_pat_|gh[pousr]_[a-z0-9]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|bearer\s|sk-proj-|authorization\s*[:=]\s*basic|(?:password|api[_-]?key|access_token|client_secret|secret_access_key|private_key|refresh_token|auth_token)["'\s]*[:=]\s*\S/i.test(value),
+              'INVALID_CONTENT');
+          }
+          function fields(obj, keys) {
+            check(obj && typeof obj === 'object' && !Array.isArray(obj) &&
+              Object.keys(obj).every(k => keys.includes(k)), 'INVALID_ARTIFACT');
+          }
+          function parse(raw) {
+            const data = JSON.parse(raw);
+            // JSON.parse accepts repeated keys. Check each object before trusting it.
+            const stack = [];
+            for (const [token] of raw.matchAll(/"(?:[^"\\]|\\.)*"\s*:?|[{}]/g)) {
+              if (token === '{') stack.push(new Set());
+              else if (token === '}') stack.pop();
+              else if (token.endsWith(':')) {
+                const key = JSON.parse(token.slice(0, -1)).toLowerCase();
+                check(!stack.at(-1).has(key), 'DUPLICATE_KEY');
+                stack.at(-1).add(key);
+              }
+            }
+            return data;
+          }
+          function validate(inputs) {
+            const raw = Buffer.from(inputs.artifact, 'base64');
+            check(raw.length <= 46000 && raw.toString('base64') === inputs.artifact &&
+              digest(raw) === result.sourceHash, 'ARTIFACT_MISMATCH');
+            const a = parse(text(raw));
+            fields(a, ['proposal','evidence','correction','history','featureBranch','originalPublication']);
+            check(a.correction == null && a.history == null && a.featureBranch == null &&
+              a.originalPublication == null, 'INVALID_ARTIFACT');
+            const p = a.proposal, e = a.evidence;
+            fields(e, ['repositoryId','originals','baseCommit']);
+            check(e.repositoryId === env.GITHUB_REPOSITORY_ID && e.baseCommit === env.EXPECTED,
+              'BASE_MISMATCH');
+            fields(p, ['schemaVersion','changeSetId','summary','tests','limitations','commitMessage','files']);
+            check(p.schemaVersion === '1' && typeof p.changeSetId === 'string' &&
+              /^[\w-]{1,64}$/.test(p.changeSetId) && /^[ -~]{1,120}$/.test(p.commitMessage) &&
+              Array.isArray(p.files) && p.files.length >= 1 && p.files.length <= 5, 'INVALID_ARTIFACT');
+            for (const v of [p.summary,p.tests,p.limitations,p.commitMessage]) {
+              safeText(v);
+              check(v.trim(), 'INVALID_ARTIFACT');
+            }
+            const paths = [];
+            let total = 0;
+            for (const f of p.files) {
+              fields(f, ['operation','path','content','originalSha']);
+              const name = f.path;
+              check(typeof name === 'string' && name.length <= 200 &&
+                name.split('/').every(part => /^[a-z0-9_][a-z0-9_.-]{0,99}$/i.test(part) && !part.endsWith('.')) &&
+                /\.(cls|trigger|js|ts|css|html|xml|json|md|txt|java|py|csv|ya?ml)$/i.test(name) &&
+                !/credential|password|secret|token|private[-_]?key|(^|\/)(agents\.md|id_(rsa|ed25519|ecdsa|dsa)|auth\.json|service-account\.json|kubeconfig|scripts|node_modules|package(-lock)?\.json|sfdx-project\.json|dockerfile|jenkinsfile|action\.ya?ml|agentops-[^/]+\.ya?ml)(\/|$)/i.test(name),
+                'RESTRICTED_PATH');
+              const key = name.toLowerCase();
+              check(paths.every(x => x !== key && !x.startsWith(key + '/') && !key.startsWith(x + '/')),
+                'PATH_CONFLICT');
+              paths.push(key);
+              check(['CREATE','UPDATE','DELETE'].includes(f.operation), 'INVALID_OPERATION');
+              if (f.operation === 'CREATE') check(f.originalSha == null, 'INVALID_OPERATION');
+              else check(typeof f.originalSha === 'string' && /^[0-9a-f]{40}$/.test(f.originalSha),
+                'INVALID_OPERATION');
+              if (f.operation === 'DELETE') check(f.content == null, 'INVALID_OPERATION');
+              else {
+                safeText(f.content);
+                total += Buffer.byteLength(f.content);
+                check(Buffer.byteLength(f.content) <= 20000 && total <= 50000, 'FILE_TOO_LARGE');
+              }
+            }
+            fields(e.originals, p.files.filter(f => f.operation !== 'CREATE').map(f => f.path));
+            return a;
+          }
+          // Compare raw bytes (including ignored paths) without any checkout filters.
+          function snapshot() {
+            const state = new Map();
+            let bytes = 0;
+            function visit(folder) {
+              for (const leaf of fs.readdirSync(folder || '.')) {
+                if (!folder && leaf === '.git') continue;
+                const name = folder ? folder + '/' + leaf : leaf;
+                const s = fs.lstatSync(name);
+                check(state.size < 20000 && !state.has(name.toLowerCase()), 'UNSAFE_TREE');
+                if (s.isDirectory()) {
+                  state.set(name.toLowerCase(), [name, 'dir']);
+                  visit(name);
+                } else {
+                  check(s.isFile() && s.nlink === 1 && (bytes += s.size) <= 100000000, 'UNSAFE_TREE');
+                  state.set(name.toLowerCase(), [name, s.mode & 0o777, digest(read(name))]);
+                }
+              }
+            }
+            visit('');
+            return state;
+          }
+          function apply(a) {
+            const files = a.proposal.files;
+            failure = 'WORKSPACE_INVALID';
+            const base = env.EXPECTED;
+            check(text(git(['rev-parse','HEAD'])).trim() === base &&
+              !git(['status','--porcelain','--untracked-files=all','--ignored']).length, 'WORKSPACE_INVALID');
+            const expected = snapshot();
+            const manifest = [];
+            const directories = new Set();
+            for (const f of files) {
+              const name = f.path, key = name.toLowerCase();
+              const parts = name.split('/');
+              for (let i = 1; i < parts.length; i++) {
+                const parent = parts.slice(0, i).join('/');
+                const prior = expected.get(parent.toLowerCase());
+                check(!prior || (prior[0] === parent && prior[1] === 'dir'), 'UNSAFE_PARENT');
+                if (!prior) {
+                  directories.add(parent);
+                  expected.set(parent.toLowerCase(), [parent,'dir']);
+                }
+              }
+              const entry = expected.get(key);
+              const tracked = text(git(['ls-tree','-z',base,'--',name]));
+              if (f.operation === 'CREATE') check(!tracked && !entry, 'FILE_EXISTS');
+              else {
+                check(entry && entry[0] === name && entry[1] !== 'dir' &&
+                  tracked === '100644 blob ' + f.originalSha + '\t' + name + '\0', 'ORIGINAL_MISMATCH');
+                const before = read(name);
+                check(before.length <= 20000 && has(a.evidence.originals,name) &&
+                  text(before) === a.evidence.originals[name] &&
+                  text(git(['hash-object','--stdin'],before)).trim() === f.originalSha &&
+                  f.content !== text(before), 'ORIGINAL_MISMATCH');
+                safeText(text(before));
+              }
+              if (f.operation === 'DELETE') expected.delete(key);
+              else expected.set(key,[name,entry ? entry[1] : (process.platform === 'win32' ? 0o666 : 0o644),digest(f.content)]);
+              manifest.push({operation:f.operation,path:name});
+            }
+            failure = 'APPLY_FAILED';
+            for (const folder of directories) fs.mkdirSync(folder);
+            for (const f of files) {
+              if (f.operation === 'DELETE') {
+                fs.unlinkSync(f.path);
+                git(['update-index','--force-remove','--',f.path]);
+              } else {
+                fs.writeFileSync(f.path, f.content, {flag:f.operation === 'CREATE' ? 'wx' : 'w'});
+                if (f.operation === 'CREATE') fs.chmodSync(f.path,0o644);
+                const id = text(git(['hash-object','-w','--stdin'],read(f.path))).trim();
+                git(['update-index','--add','--cacheinfo','100644',id,f.path]);
+              }
+            }
+            const actual = snapshot();
+            check(actual.size === expected.size && [...expected].every(([key,v]) =>
+              JSON.stringify(v) === JSON.stringify(actual.get(key))), 'UNEXPECTED_CHANGE');
+            const diff = ['diff','--cached','--no-renames','--no-ext-diff','--no-textconv'];
+            const changed = text(git([...diff,'--name-status','-z',base])).split('\0');
+            const expectedStatus = {CREATE:'A',UPDATE:'M',DELETE:'D'};
+            check(changed.length === 2 * files.length + 1 && files.every(f =>
+              changed.some((v,i) => i % 2 === 0 && v === expectedStatus[f.operation] &&
+                changed[i+1] === f.path)), 'UNEXPECTED_CHANGE');
+            failure = 'REPLAY_FAILED';
+            const patch = git([...diff,'--full-index','--text','--no-color','--src-prefix=a/','--dst-prefix=b/',base]);
+            check(patch.length > 0 && patch.length <= 100000, 'PATCH_SIZE');
+            const replay = path.join(env.RUNNER_TEMP,'replay.index');
+            git(['read-tree',base],undefined,replay);
+            git(['apply','--cached','--whitespace=nowarn','-'],patch,replay);
+            const tree = text(git(['write-tree'])).trim();
+            check(text(git(['write-tree'],undefined,replay)).trim() === tree, 'REPLAY_FAILED');
+            for (const f of files) {
+              const entry = text(git(['ls-files','--stage','-z','--',f.path],undefined,replay));
+              if (f.operation === 'DELETE') check(!entry, 'REPLAY_FAILED');
+              else {
+                const id = text(git(['hash-object','--stdin'],Buffer.from(f.content))).trim();
+                check(entry === '100644 ' + id + ' 0\t' + f.path + '\0', 'REPLAY_FAILED');
+              }
+            }
+            return {patch, manifest, tree};
+          }
+          fs.mkdirSync(out);
+          try {
+            const inputs = JSON.parse(read(env.GITHUB_EVENT_PATH)).inputs;
+            const applying = !!(inputs.artifact || inputs.source_version || inputs.source_hash);
+            if (applying) {
+              check(typeof inputs.source_version === 'string' && typeof inputs.source_hash === 'string' && /^068[a-zA-Z0-9]{15}$/.test(inputs.source_version) &&
+                /^[0-9a-f]{64}$/.test(inputs.source_hash), 'INVALID_INPUT');
+              result.sourceVersion = inputs.source_version;
+              result.sourceHash = inputs.source_hash;
+              result.baseCommit = env.VALID ? env.EXPECTED : '';
+              result.repositoryId = env.GITHUB_REPOSITORY_ID;
+            }
+            check(env.VALID === 'yes', 'INVALID_INPUT');
+            check(env.EXPECTED === env.GITHUB_SHA, 'REF_CHANGED');
+            check(env.CHECKOUT === 'success', 'CHECKOUT_FAILED');
+            check(env.ACTUAL === env.EXPECTED, 'SHA_MISMATCH');
+            check(env.INSPECT === 'success', 'INSPECTION_FAILED');
+            if (applying) {
+              const {patch, manifest, tree} = apply(validate(inputs));
+              result.implementationHash = digest(patch);
+              result.treeSha = tree;
+              result.files = manifest;
+              output['implementation.patch'] = patch;
+              output['changes.diff'] = patch;
+              output['manifest.json'] = JSON.stringify(manifest);
+            }
+            result.status = 'success';
+            result.errorCode = '';
+          } catch {
+            result.errorCode = failure;
+            process.exitCode = 1;
+          }
+          result.completedAt = new Date().toISOString();
+          for (const [name, bytes] of Object.entries({...output,'result.json':JSON.stringify(result)}))
+            fs.writeFileSync(path.join(out,name), bytes, {flag:'wx'});
+          AGENTOPS_NODE
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: agentops-result-${{ github.run_id }}
-          path: ${{ runner.temp }}/result.json
+          path: ${{ runner.temp }}/inspection/
           if-no-files-found: error
           retention-days: 7
