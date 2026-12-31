@@ -16,7 +16,6 @@ describe('c-hello-record', () => {
         while (document.body.firstChild) {
             document.body.removeChild(document.body.firstChild);
         }
-        getRecordAdapter.reset();
     });
 
     it('greets the current user by name when the record is available', async () => {
