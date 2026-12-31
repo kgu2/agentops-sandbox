@@ -434,7 +434,15 @@ jobs:
             "const parts=file.split(require('node:path').sep);",
             "if(parts[0]==='.vscode'||parts.includes('node_modules')||!fs.statSync(file).isFile())continue;",
             "if(file.endsWith('.json')){try{JSON.parse(fs.readFileSync(file,'utf8'))}catch{console.error('Invalid JSON',file);process.exitCode=1}}",
-            "else if(/\\.[cm]?js$/.test(file)){const check=cp.spawnSync(process.execPath,['--check','--',file],{stdio:'inherit'});if(check.status!==0)process.exitCode=1}}"
+            // Do not forward source lines or arbitrary exception text. The normal
+            // stream redactor still checks this fixed diagnostic and its filename.
+            "else if(/\\.[cm]?js$/.test(file)){",
+            "const check=cp.spawnSync(process.execPath,['--check','--',file],{encoding:'utf8',maxBuffer:65536});",
+            "if(check.status===0)continue;",
+            "if(check.error||check.status!==1||!/^SyntaxError:/m.test(check.stderr))process.exit(125);",
+            "const line=check.stderr.split('\\n',1)[0].match(/:(\\d+)\\s*$/);",
+            "const name=/^[a-zA-Z0-9_./-]{1,200}$/.test(file)?file:'[withheld]';",
+            "console.error('SyntaxError',name+(line?':'+line[1]:''));process.exitCode=1;}}"
           ].join('\n');
           // Populate only npm's content-addressed blobs. No redirects, registry credentials,
           // package scripts, Git dependencies or project npm settings on the host.
