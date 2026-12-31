@@ -21,6 +21,9 @@ on:
       artifact:
         required: false
         type: string
+      validation:
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -28,7 +31,7 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       EXECUTION: ${{ inputs.agentops_execution }}
       RUN: ${{ inputs.agentops_run }}
@@ -313,6 +316,403 @@ jobs:
           for (const [name, bytes] of Object.entries({...output,'result.json':JSON.stringify(result)}))
             fs.writeFileSync(path.join(out,name), bytes, {flag:'wx'});
           AGENTOPS_NODE
+      - name: Validate verified implementation
+        if: always() && !cancelled() && inputs.validation != ''
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'VALIDATION_NODE'
+          'use strict';
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+          const { spawn, execFileSync } = require('node:child_process');
+          const env = process.env;
+          const root = env.RUNNER_TEMP;
+          const resultFile = path.join(root, 'inspection', 'result.json');
+          const result = JSON.parse(fs.readFileSync(resultFile));
+          const source = path.join(root, 'verified');
+          const cache = path.join(root, 'packages');
+          const image =
+            'node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e';
+          const supported = ['install', 'build', 'unit', 'lint', 'analyze', 'syntax', 'apex', 'org'];
+          const deadline = Date.now() + 360000;
+          const must = (ok) => {
+            if (!ok) throw new Error('validation rejected');
+          };
+          function git(args, input) {
+            return execFileSync('git', ['-c', 'core.autocrlf=false', ...args], {
+              input,
+              stdio: ['pipe', 'pipe', 'pipe'],
+              timeout: 15000,
+              maxBuffer: 5000000,
+              env: { ...env, GIT_INDEX_FILE: path.join(root, 'validation.index') }
+            }).toString();
+          }
+          function reconstruct(plan, encoded) {
+            must(
+              result.status === 'success' &&
+                result.checkedOutSha === plan.baseCommit &&
+                plan.baseCommit === env.GITHUB_SHA &&
+                plan.repositoryId === env.GITHUB_REPOSITORY_ID &&
+                git(['rev-parse', 'HEAD']).trim() === plan.baseCommit
+            );
+            const patch = Buffer.from(encoded, 'base64');
+            must(
+              patch.length &&
+                patch.length <= 46000 &&
+                patch.toString('base64') === encoded &&
+                crypto.createHash('sha256').update(patch).digest('hex') === plan.implementationHash
+            );
+            git(['read-tree', plan.baseCommit]);
+            git(['apply', '--cached', '--whitespace=nowarn', '-'], patch);
+            must(git(['write-tree']).trim() === plan.treeSha);
+            const paths = git(['diff', '--cached', '--no-renames', '--name-only', '-z', plan.baseCommit])
+              .split('\0')
+              .slice(0, -1);
+            must(
+              paths.length >= 1 &&
+                paths.length <= 5 &&
+                paths.every(
+                  (p) =>
+                    !/(^|\/)(\.|agents\.md$|scripts\/|package(-lock)?\.json$|node_modules\/|sfdx-project\.json$)/i.test(
+                      p
+                    )
+                )
+            );
+            const entries = git(['ls-files', '--stage', '-z']).split('\0').slice(0, -1);
+            must(entries.length <= 20000 && entries.every((x) => /^100(644|755) [a-f0-9]{40} 0\t/.test(x)));
+            fs.mkdirSync(source);
+            git(['checkout-index', '--all', '--prefix=' + source.replaceAll('\\', '/') + '/']);
+            let size = 0;
+            for (const entry of entries) {
+              const file = path.join(source, entry.slice(entry.indexOf('\t') + 1));
+              const stat = fs.lstatSync(file);
+              must(stat.isFile() && (size += stat.size) <= 100000000);
+              const blob = crypto
+                .createHash('sha1')
+                .update('blob ' + stat.size + '\0')
+                .update(fs.readFileSync(file))
+                .digest('hex');
+              must(blob === entry.slice(7, 47));
+            }
+            return entries.map((x) => x.slice(x.indexOf('\t') + 1));
+          }
+          function read(name) {
+            const p = path.join(source, name);
+            if (!fs.existsSync(p)) return '';
+            must(fs.statSync(p).size <= 4000000);
+            return fs.readFileSync(p, 'utf8');
+          }
+          // Only fixed identifiers select programs. Even npm scripts run without host access.
+          function discover(files) {
+            const cmds = new Map();
+            const pkg = JSON.parse(read('package.json') || '{}');
+            const scripts = pkg.scripts || {};
+            const notes = [read('AGENTS.md'), read('README.md'), read('CLAUDE.md')].join('\n');
+            const dx = files.includes('sfdx-project.json');
+            const script = (name) => typeof scripts[name] === 'string' && scripts[name].trim();
+            const npm = (name) => ['npm', '--silent', 'run', name];
+            if (files.includes('package-lock.json') && files.includes('package.json')) cmds.set('install', []);
+            for (const name of ['build', 'lint']) if (script(name)) cmds.set(name, npm(name));
+            for (const name of ['typecheck', 'analyze', 'check:types'])
+              if (script(name)) {
+                cmds.set('analyze', npm(name));
+                break;
+              }
+            if (script('test:unit') && (dx || /\btest:unit\b/.test(notes) || !script('test')))
+              cmds.set('unit', npm('test:unit'));
+            else if (script('test')) cmds.set('unit', npm('test'));
+            else if (files.some((p) => /\.test\.[cm]?js$/.test(p)))
+              cmds.set('unit', ['node', '--test', '--test-reporter=junit']);
+            if (files.some((p) => !p.startsWith('.vscode/') && /\.(json|[cm]?js)$/.test(p)))
+              cmds.set('syntax', ['node', '-e', syntax]);
+            return cmds;
+          }
+          const syntax = [
+            "const fs=require('node:fs'),cp=require('node:child_process');",
+            "for(const file of fs.readdirSync('.',{recursive:true})){",
+            "const parts=file.split(require('node:path').sep);",
+            "if(parts[0]==='.vscode'||parts.includes('node_modules')||!fs.statSync(file).isFile())continue;",
+            "if(file.endsWith('.json')){try{JSON.parse(fs.readFileSync(file,'utf8'))}catch{console.error('Invalid JSON',file);process.exitCode=1}}",
+            "else if(/\\.[cm]?js$/.test(file)){const check=cp.spawnSync(process.execPath,['--check','--',file],{stdio:'inherit'});if(check.status!==0)process.exitCode=1}}"
+          ].join('\n');
+          // Populate only npm's content-addressed blobs. No redirects, registry credentials,
+          // package scripts, Git dependencies or project npm settings on the host.
+          async function prefetch() {
+            const lock = JSON.parse(read('package-lock.json'));
+            must([2, 3].includes(lock.lockfileVersion) && lock.packages);
+            const items = Object.entries(lock.packages).filter(([name]) => name);
+            must(items.length <= 2200);
+            let total = 0;
+            const seen = new Set();
+            async function worker() {
+              while (items.length) {
+                const [, item] = items.pop();
+                const { resolved, integrity } = item;
+                must(
+                  typeof resolved === 'string' &&
+                    /^https:\/\/registry\.npmjs\.org\/(?:@[\w.-]+\/)?[\w.-]+\/-\/[\w.+-]+\.tgz$/.test(resolved) &&
+                    !resolved.includes('/../') &&
+                    /^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity)
+                );
+                if (seen.has(integrity)) continue;
+                seen.add(integrity);
+                must(Date.now() < deadline - 15000);
+                const res = await fetch(resolved, { redirect: 'error', signal: AbortSignal.timeout(12000) });
+                must(res.ok);
+                const chunks = [];
+                for await (const chunk of res.body) {
+                  total += chunk.length;
+                  must(total <= 150000000);
+                  chunks.push(chunk);
+                }
+                const data = Buffer.concat(chunks);
+                const sum = crypto.createHash('sha512').update(data).digest();
+                must('sha512-' + sum.toString('base64') === integrity);
+                const id = sum.toString('hex');
+                const dir = path.join(cache, '_cacache', 'content-v2', 'sha512', id.slice(0, 2), id.slice(2, 4));
+                fs.mkdirSync(dir, { recursive: true });
+                fs.writeFileSync(path.join(dir, id.slice(4)), data, { flag: 'wx' });
+              }
+            }
+            await Promise.all(Array.from({ length: 8 }, worker));
+          }
+          function clean(bytes) {
+            const s = bytes.toString('utf8').replace(/[\x00-\x09\x0b-\x1f\x7f]/g, ' ');
+            if (
+              /authorization|bearer|password|token|secret|api[_-]?key|private.key|github_pat_|gh[pousr]_|sk-proj-|(?:AKIA|ASIA)[A-Z0-9]{16}|https?:\/\/\S*[?@]|[A-Za-z0-9+/=_-]{40,}/i.test(
+                s
+              )
+            )
+              return '[redacted]';
+            return s;
+          }
+          // Consume streams continuously, retain only bounded prefixes, never log raw output.
+          function capture(program, args, ms) {
+            return new Promise((resolve) => {
+              const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+              const buffers = [Buffer.alloc(0), Buffer.alloc(0)];
+              let timed = false,
+                truncated = false,
+                error = false;
+              const timer = setTimeout(() => {
+                timed = true;
+                child.kill('SIGKILL');
+              }, ms);
+              child.on('error', () => {
+                error = true;
+              });
+              [child.stdout, child.stderr].forEach((stream, i) =>
+                stream.on('data', (b) => {
+                  const keep = Math.max(0, 8192 - buffers[i].length);
+                  if (b.length > keep) truncated = true;
+                  if (keep) buffers[i] = Buffer.concat([buffers[i], b.subarray(0, keep)]);
+                })
+              );
+              child.on('close', (code) => {
+                clearTimeout(timer);
+                resolve({ code, timed, error, truncated, buffers });
+              });
+            });
+          }
+          function row(operation, status, stderr = '') {
+            return { operation, status, stdout: '', stderr, exitCode: null, durationMs: 0, truncated: false };
+          }
+          const setup =
+            'set -eu; cp -R /input/. /work/; cd /work; ' +
+            'if [ "$1" = yes ]; then cp -R /cache/. /tmp/npm/; npm ci --ignore-scripts --offline --no-audit --no-fund --cache=/tmp/npm; fi; shift; exec "$@"';
+          function command(name, args, install) {
+            return [
+              'run',
+              '--rm',
+              '--pull=never',
+              '--name',
+              name,
+              '--network=none',
+              '--read-only',
+              '--user=1000:1000',
+              '--cap-drop=ALL',
+              '--security-opt=no-new-privileges',
+              '--pids-limit=128',
+              '--memory=1g',
+              '--memory-swap=1g',
+              '--cpus=2',
+              '--init',
+              '--log-driver=none',
+              '--ulimit',
+              'core=0',
+              '--ulimit',
+              'nofile=1024:1024',
+              '--tmpfs',
+              '/work:rw,exec,nosuid,nodev,size=700m,uid=1000,gid=1000',
+              '--tmpfs',
+              '/tmp:rw,nosuid,nodev,size=250m,uid=1000,gid=1000',
+              '--mount',
+              'type=bind,src=' + source + ',dst=/input,readonly',
+              '--mount',
+              'type=bind,src=' + cache + ',dst=/cache,readonly',
+              '-e',
+              'HOME=/tmp',
+              '-e',
+              'CI=true',
+              '-e',
+              'npm_config_offline=true',
+              '--entrypoint',
+              '/bin/sh',
+              image,
+              '-ec',
+              setup,
+              'check',
+              install ? 'yes' : 'no',
+              ...args
+            ];
+          }
+          async function execute(key, args, install, ms) {
+            const op = row(key, 'infrastructure');
+            const start = Date.now();
+            const name = 'agentops-' + crypto.randomUUID();
+            try {
+              const run = await capture('docker', command(name, args, install), ms);
+              if (run.timed) {
+                await capture('docker', ['rm', '-f', name], 5000);
+                op.status = 'timeout';
+                op.stderr = 'Operation timed out';
+              } else if (run.error || run.code === null || [125, 126, 127].includes(run.code)) {
+                op.stderr = 'Container or executable unavailable';
+              } else {
+                op.exitCode = run.code;
+                op.status = run.code === 0 ? 'passed' : 'failed';
+                const [stdout, stderr] = run.buffers.map(clean);
+                op.truncated = run.truncated || stdout.length > 1200 || stderr.length > 1200;
+                op.stdout = stdout.slice(0, 1200);
+                op.stderr = stderr.slice(0, 1200);
+                if (args.includes('--test-reporter=junit')) {
+                  if (
+                    !run.truncated &&
+                    stdout.length <= 4096 &&
+                    /<testsuites[\s>]/.test(stdout) &&
+                    /<\/testsuites>\s*$/.test(stdout)
+                  )
+                    op.junit = stdout;
+                  if (
+                    run.code === 0 &&
+                    (!stdout.includes('<testcase') || /<failure[\s>]|<error[\s>]|<!-- pass 0 -->/.test(stdout))
+                  ) {
+                    op.status = 'infrastructure';
+                    op.exitCode = null;
+                    op.stderr = 'Missing or inconsistent test evidence';
+                  }
+                }
+              }
+            } finally {
+              op.durationMs = Date.now() - start;
+            }
+            return op;
+          }
+          async function validate(plan, encoded) {
+            const { versionId, implementationHash, treeSha, stepId, repositoryId, baseCommit, operations } = plan;
+            must(
+              [versionId, implementationHash, treeSha, stepId, repositoryId, baseCommit].every(
+                (k) => typeof k === 'string'
+              ) &&
+                /^068[a-zA-Z0-9]{15}$/.test(versionId) &&
+                /^[a-zA-Z0-9]{18}$/.test(stepId) &&
+                /^[0-9a-f]{64}$/.test(implementationHash) &&
+                /^[0-9a-f]{40}$/.test(treeSha) &&
+                /^[0-9a-f]{40}$/.test(baseCommit) &&
+                /^[0-9]{1,20}$/.test(repositoryId) &&
+                Array.isArray(operations) &&
+                operations.length &&
+                new Set(operations).size === operations.length &&
+                operations.every((k) => supported.includes(k)) &&
+                operations.indexOf('install') <= 0
+            );
+            const evidence = {
+              versionId,
+              implementationHash,
+              treeSha,
+              stepId,
+              repositoryId,
+              baseCommit,
+              operations: []
+            };
+            result.validation = evidence;
+            const rows = evidence.operations;
+            let blocked = false,
+              installed = false,
+              ready = false;
+            let issue = 'Patch reconstruction failed';
+            try {
+              const files = reconstruct(plan, encoded);
+              issue = 'Project discovery failed';
+              const commands = discover(files);
+              fs.mkdirSync(cache);
+              for (const key of operations) {
+                if (!commands.has(key)) {
+                  if (key === 'install') blocked = true;
+                  rows.push(row(key, 'unsupported', 'No approved adapter for this project'));
+                  continue;
+                }
+                if (blocked && key !== 'syntax') {
+                  rows.push(row(key, 'skipped', 'Installation did not pass'));
+                  continue;
+                }
+                if (Date.now() >= deadline) {
+                  rows.push(row(key, 'skipped', 'Execution deadline reached'));
+                  continue;
+                }
+                if (!ready) {
+                  issue = 'Runner image unavailable';
+                  const pull = await capture('docker', ['pull', image], 45000);
+                  must(pull.code === 0);
+                  ready = true;
+                }
+                const start = Date.now();
+                issue = 'Dependency cache unavailable';
+                if (key === 'install') await prefetch();
+                issue = 'Runner unavailable or deadline exceeded';
+                const ms = Math.min(90000, deadline - Date.now());
+                must(ms > 0);
+                const op = await execute(
+                  key,
+                  commands.get(key).length ? commands.get(key) : ['true'],
+                  key === 'install' || (installed && key !== 'syntax'),
+                  ms
+                );
+                op.durationMs = Date.now() - start;
+                rows.push(op);
+                if (key === 'install') {
+                  installed = op.status === 'passed';
+                  blocked = !installed;
+                }
+              }
+            } catch {
+              if (rows.length < operations.length)
+                rows.push(row(operations[rows.length], 'infrastructure', issue));
+              while (rows.length < operations.length) rows.push(row(operations[rows.length], 'skipped'));
+            }
+            return rows.some((x) => x.status === 'infrastructure')
+              ? 'VALIDATION_INFRASTRUCTURE'
+              : rows.some((x) => ['failed', 'timeout'].includes(x.status))
+                ? 'VALIDATION_FAILED'
+                : rows.every((x) => x.status === 'passed')
+                  ? ''
+                  : 'VALIDATION_INCOMPLETE';
+          }
+          async function main() {
+            let code = 'VALIDATION_INFRASTRUCTURE';
+            try {
+              const input = JSON.parse(JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH)).inputs.validation);
+              code = await validate(input.plan, input.patch);
+            } catch {}
+            result.completedAt = new Date().toISOString();
+            result.status = code ? 'failure' : 'success';
+            result.errorCode = code;
+            fs.writeFileSync(resultFile, JSON.stringify(result));
+            if (code) process.exitCode = 1;
+          }
+          main();
+          VALIDATION_NODE
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
