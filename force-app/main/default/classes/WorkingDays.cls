@@ -10,7 +10,7 @@ public class WorkingDays {
         Integer weekdays = fullWeeks * 5;
 
         // 2000-01-03 was a Monday. Normalize the offset for dates before the anchor.
-        Integer startOffset = Date.newInstance(2000, 1, 3).daysBetween(firstDay) % 7;
+        Integer startOffset = firstDay.daysBetween(Date.newInstance(2000, 1, 3)) % 7;
         startOffset = (startOffset + 7) % 7;
 
         for (Integer day = 0; day < remainingDays; day++) {
