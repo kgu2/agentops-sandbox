@@ -1,0 +1,26 @@
+<template>
+    <lightning-card title="Discount Calculator">
+        <div class="slds-p-around_medium">
+            <lightning-input
+                name="price"
+                type="number"
+                label="Price"
+                value={priceValue}
+                onchange={handlePriceChange}
+            ></lightning-input>
+            <lightning-input
+                name="discount"
+                type="number"
+                label="Discount (%)"
+                value={discountValue}
+                onchange={handleDiscountChange}
+            ></lightning-input>
+            <template if:true={errorMessage}>
+                <p role="alert">{errorMessage}</p>
+            </template>
+            <template if:true={finalPrice}>
+                <p>{finalPrice}</p>
+            </template>
+        </div>
+    </lightning-card>
+</template>
