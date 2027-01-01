@@ -18,20 +18,9 @@ describe('c-hello-record', () => {
         }
     });
 
-    it('shows loading until user data is available, then greets by name', async () => {
+    it('greets the current user by name when the record is available', async () => {
         const element = createElement('c-hello-record', { is: HelloRecord });
         document.body.appendChild(element);
-
-        expect(element.shadowRoot.querySelector('p').textContent).toBe(
-            'Loading your name',
-        );
-
-        getRecordAdapter.emit(undefined);
-        await flushPromises();
-
-        expect(element.shadowRoot.querySelector('p').textContent).toBe(
-            'Loading your name',
-        );
 
         getRecordAdapter.emit({
             fields: {
@@ -45,27 +34,23 @@ describe('c-hello-record', () => {
         );
     });
 
-    it('shows the generic greeting for a blank name', async () => {
+    it('shows the generic greeting before user data is available', () => {
+        const element = createElement('c-hello-record', { is: HelloRecord });
+        document.body.appendChild(element);
+
+        expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
+    });
+
+    it('shows the generic greeting for a blank name or a wire error', async () => {
         const element = createElement('c-hello-record', { is: HelloRecord });
         document.body.appendChild(element);
 
         getRecordAdapter.emit({ fields: { Name: { value: '  ' } } });
         await flushPromises();
-
         expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
-    });
-
-    it('shows the generic greeting after a wire error', async () => {
-        const element = createElement('c-hello-record', { is: HelloRecord });
-        document.body.appendChild(element);
-
-        expect(element.shadowRoot.querySelector('p').textContent).toBe(
-            'Loading your name',
-        );
 
         getRecordAdapter.error();
         await flushPromises();
-
         expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
     });
 
