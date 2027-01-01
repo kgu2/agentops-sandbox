@@ -5,6 +5,7 @@
     <masterLabel>Hello Record</masterLabel>
     <targets>
         <target>lightning__RecordPage</target>
+        <target>lightning__NoSuchPage</target>
     </targets>
     <targetConfigs>
         <targetConfig targets="lightning__RecordPage">
