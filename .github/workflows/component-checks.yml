@@ -49,6 +49,10 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
+      # Salesforce has no part in this. Types and tests are checked by the dry run.
+      - name: Check Apex syntax
+        run: node .github/scripts/apex-syntax.mjs
+
       - name: Lint components
         run: npm run lint
 

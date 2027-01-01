@@ -60,6 +60,10 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
+      # Salesforce has no part in this. Types and tests are checked by the dry run.
+      - name: Check Apex syntax
+        run: node .github/scripts/apex-syntax.mjs
+
       - name: Lint components
         run: npm run lint
 
@@ -151,8 +155,8 @@ jobs:
             sf project deploy start --target-org target "${args[@]}" "$@" --wait 15 --json > "$out" 2>/dev/null || code=$?
             # Test messages can contain data, so print only which test failed.
             jq -r '"Status: \(.result.status // "Failed")  Deployment: \(.result.id // "none")",
-              ([.result.details.componentFailures // []] | flatten | .[] | "Problem in \(.fullName): \(.problem)"),
-              ([.result.details.runTestResult.failures // []] | flatten | .[] | "Failed test: \(.name).\(.methodName)"),
+              ([.result.details.componentFailures // []] | flatten | .[] | "::error::Problem in \(.fullName), line \(.lineNumber // "unknown"): \(.problem | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " "))"),
+              ([.result.details.runTestResult.failures // []] | flatten | .[] | "::error::Failed test: \(.name).\(.methodName)"),
               ([.result.details.runTestResult.codeCoverageWarnings // []] | flatten | .[] | "Coverage: \(.message)")' "$out" ||
               echo "No readable result"
             [[ "$code" == 0 ]] && jq -e '.result.success == true' "$out" > /dev/null

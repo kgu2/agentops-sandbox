@@ -27,6 +27,10 @@
 - Do not commit credentials.
 - Do not deploy directly to production.
 
+## Apex
+- Apex is not Java. It has no `%` operator: use `Math.mod(a, b)`. The result is negative when `a` is negative.
+- The pull request checks only the syntax. The Apex tests run after the merge, before the deployment. Check every type, method and expected value with care.
+
 ## Lightning Web Components
 - Lint errors fail the checks. Two rules are missed most often:
   - In an arrow function, put a conditional expression in parentheses or use a block with `if`.
