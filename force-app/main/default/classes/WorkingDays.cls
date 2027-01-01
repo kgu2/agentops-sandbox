@@ -6,15 +6,15 @@ public class WorkingDays {
 
         Integer totalDays = firstDay.daysBetween(lastDay) + 1;
         Integer fullWeeks = totalDays / 7;
-        Integer remainingDays = totalDays % 7;
+        Integer remainingDays = Math.mod(totalDays, 7);
         Integer weekdays = fullWeeks * 5;
 
         // 2000-01-03 was a Monday. Normalize the offset for dates before the anchor.
-        Integer startOffset = Date.newInstance(2000, 1, 3).daysBetween(firstDay) % 7;
-        startOffset = (startOffset + 7) % 7;
+        Integer startOffset = Math.mod(Date.newInstance(2000, 1, 3).daysBetween(firstDay), 7);
+        startOffset = Math.mod(startOffset + 7, 7);
 
         for (Integer day = 0; day < remainingDays; day++) {
-            if ((startOffset + day) % 7 < 5) {
+            if (Math.mod(startOffset + day, 7) < 5) {
                 weekdays++;
             }
         }
