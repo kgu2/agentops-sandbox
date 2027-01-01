@@ -1,7 +1,7 @@
 // Run with: node --test .github/scripts/deploy.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canonical, classify, conflicts, plan, safe } from './deploy.mjs';
+import { canonical, classify, conflicts, plan, safe, start } from './deploy.mjs';
 
 const D = 'force-app/main/default/';
 const run = (changes, files = {}, before = {}) =>
@@ -71,4 +71,13 @@ test('stops only when a Salesforce change is not on GitHub', () => {
     assert.equal(check('edited', ['new', 'old'], 5000), 1);
     assert.equal(check('defaults added', ['new', 'old'], 5000, [{ start: 4000, end: 6000 }]), 0);
     assert.equal(check('already there', ['new'], 5000, [{ start: 4000, end: 6000 }]), 1);
+});
+
+test('starts at the last successful deployment that is part of this commit', () => {
+    const contains = (commit) => ['good', 'previous'].includes(commit);
+    assert.equal(start('good', 'previous', contains), 'good');
+    // An old run that is started again must not go back to a newer deployment.
+    assert.equal(start('newer', 'previous', contains), 'previous');
+    assert.equal(start('', 'previous', contains), 'previous');
+    assert.equal(start(undefined, '0000', contains), 'HEAD^');
 });

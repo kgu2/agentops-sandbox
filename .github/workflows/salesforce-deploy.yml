@@ -18,6 +18,7 @@ on:
         type: boolean
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -49,10 +50,22 @@ jobs:
           node-version: 22
           cache: npm
 
+      # If the last deployment failed, its files are still missing in Salesforce.
+      - name: Find the last successful deployment
+        id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow salesforce-deploy.yml --branch main --event push \
+            --status success --limit 1 --json headSha --jq '.[0].headSha // empty') || sha=""
+          echo "Last successful deployment: ${sha:-unknown}"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       # Everything in force-app, except access settings and deletions.
       - name: List what to deploy
         id: changed
         env:
+          LAST: ${{ steps.last.outputs.sha }}
           BEFORE: ${{ github.event.before }}
           REQUESTED: ${{ inputs.path }}
         run: node .github/scripts/deploy.mjs plan
@@ -162,7 +175,12 @@ jobs:
             [[ "$code" == 0 ]] && jq -e '.result.success == true' "$out" > /dev/null
           }
           echo "Dry run"
-          run --dry-run || { echo "::error::The dry run failed. Salesforce was not changed."; exit 1; }
+          run --dry-run || {
+            jq -e '[.result.details | (.componentFailures, .runTestResult.failures, .runTestResult.codeCoverageWarnings) // []] | flatten | length > 0' "$RUNNER_TEMP/result.json" > /dev/null 2>&1 ||
+              echo "::error::Salesforce gave no reason. Check that every Apex test class is in Salesforce or in this change."
+            echo "::error::The dry run failed. Salesforce was not changed."
+            exit 1
+          }
           echo "Deploy"
           run || { echo "::error::The deployment failed."; exit 1; }
           {

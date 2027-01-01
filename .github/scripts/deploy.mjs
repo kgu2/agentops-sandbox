@@ -122,14 +122,22 @@ const walk = (path) =>
               .map((f) => join(f.parentPath, f.name).split(sep).join('/'))
         : [path];
 
+// A failed deployment leaves its files out of Salesforce. Starting at the last
+// successful one sends them together with the correction.
+export function start(last, before, contains) {
+    return [last, before].find((commit) => commit && contains(commit)) ?? 'HEAD^';
+}
+
 function runPlan() {
-    const { BEFORE, REQUESTED, GITHUB_OUTPUT } = process.env;
-    let base = BEFORE;
-    try {
-        git('cat-file', '-e', `${base}^{commit}`);
-    } catch {
-        base = 'HEAD^';
-    }
+    const { LAST, BEFORE, REQUESTED, GITHUB_OUTPUT } = process.env;
+    const base = start(LAST, BEFORE, (commit) => {
+        try {
+            git('merge-base', '--is-ancestor', commit, 'HEAD');
+            return true;
+        } catch {
+            return false;
+        }
+    });
     const changes = REQUESTED
         ? walk(REQUESTED).map((path) => ({ status: 'M', path }))
         : git('diff', '--no-renames', '--name-status', '-z', base, 'HEAD', '--', ROOT)
