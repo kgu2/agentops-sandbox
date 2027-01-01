@@ -1,0 +1,13 @@
+<template>
+    <template for:each={items} for:item="item">
+        <lightning-input
+            key={item.id}
+            type="checkbox"
+            label={item.label}
+            checked={item.checked}
+            data-id={item.id}
+            onchange={handleChange}
+        ></lightning-input>
+    </template>
+    <p class="summary" aria-live="polite">{completedCount} of 3 done</p>
+</template>
