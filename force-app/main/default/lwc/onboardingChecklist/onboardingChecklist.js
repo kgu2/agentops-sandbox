@@ -15,8 +15,11 @@ export default class OnboardingChecklist extends LightningElement {
         const itemId = event.target.dataset.id;
         const checked = event.target.checked;
 
-        this.items = this.items.map((item) =>
-            item.id === itemId ? { ...item, checked } : item,
-        );
+        this.items = this.items.map((item) => {
+            if (item.id === itemId) {
+                return { ...item, checked };
+            }
+            return item;
+        });
     }
 }
