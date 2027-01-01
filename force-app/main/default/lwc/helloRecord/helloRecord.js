@@ -10,7 +10,7 @@ export default class HelloRecord extends LightningElement {
     userRecord;
 
     get greetingClass() {
-        return `slds-p-horizontal_medium${this.blueGreeting ? ' blue-greeting' : ''}`;
+        return `slds-p-horizontal_medium slds-text-title_bold${this.blueGreeting ? ' blue-greeting' : ''}`;
     }
 
     get greeting() {

@@ -29,16 +29,19 @@ describe('c-hello-record', () => {
         });
         await flushPromises();
 
-        expect(element.shadowRoot.querySelector('p').textContent).toBe(
-            'Hello, Jane Smith',
-        );
+        const greeting = element.shadowRoot.querySelector('p');
+        expect(greeting.textContent).toBe('Hello, Jane Smith');
+        expect(greeting.classList.contains('slds-text-title_bold')).toBe(true);
     });
 
     it('shows the generic greeting before user data is available', () => {
         const element = createElement('c-hello-record', { is: HelloRecord });
         document.body.appendChild(element);
 
-        expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
+        const greeting = element.shadowRoot.querySelector('p');
+        expect(greeting.textContent).toBe('Hello');
+        expect(greeting.classList.contains('slds-text-title_bold')).toBe(true);
+        expect(greeting.classList.contains('blue-greeting')).toBe(false);
     });
 
     it('shows the generic greeting for a blank name or a wire error', async () => {
@@ -51,7 +54,19 @@ describe('c-hello-record', () => {
 
         getRecordAdapter.error();
         await flushPromises();
-        expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
+        const greeting = element.shadowRoot.querySelector('p');
+        expect(greeting.textContent).toBe('Hello');
+        expect(greeting.classList.contains('slds-text-title_bold')).toBe(true);
+    });
+
+    it('keeps the greeting bold when blue styling is enabled', () => {
+        const element = createElement('c-hello-record', { is: HelloRecord });
+        element.blueGreeting = true;
+        document.body.appendChild(element);
+
+        const greeting = element.shadowRoot.querySelector('p');
+        expect(greeting.classList.contains('slds-text-title_bold')).toBe(true);
+        expect(greeting.classList.contains('blue-greeting')).toBe(true);
     });
 
     it('preserves the card title and icon', () => {
