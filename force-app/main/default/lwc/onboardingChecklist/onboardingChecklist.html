@@ -1,0 +1,17 @@
+<template>
+    <lightning-card title="Onboarding checklist">
+        <div class="slds-p-horizontal_medium">
+            <template for:each={items} for:item="item">
+                <lightning-input
+                    key={item.id}
+                    type="checkbox"
+                    label={item.label}
+                    checked={item.checked}
+                    data-id={item.id}
+                    onchange={handleChange}
+                ></lightning-input>
+            </template>
+            <p>{completionText}</p>
+        </div>
+    </lightning-card>
+</template>
