@@ -1,0 +1,36 @@
+<template>
+    <lightning-card title="Discount Calculator">
+        <form class="slds-p-around_medium" onsubmit={handleSubmit}>
+            <lightning-input
+                type="number"
+                label="Price"
+                step="any"
+                required
+                onchange={handleInputChange}
+            ></lightning-input>
+            <lightning-input
+                type="number"
+                label="Discount (%)"
+                step="any"
+                required
+                onchange={handleInputChange}
+            ></lightning-input>
+            <lightning-button
+                class="slds-m-top_small"
+                type="submit"
+                label="Calculate"
+                variant="brand"
+            ></lightning-button>
+        </form>
+        <template lwc:if={errorMessage}>
+            <p class="slds-p-horizontal_medium slds-p-bottom_medium" role="alert">
+                {errorMessage}
+            </p>
+        </template>
+        <template lwc:if={finalPrice}>
+            <p class="slds-p-horizontal_medium slds-p-bottom_medium" role="status">
+                Final price: {finalPrice}
+            </p>
+        </template>
+    </lightning-card>
+</template>
