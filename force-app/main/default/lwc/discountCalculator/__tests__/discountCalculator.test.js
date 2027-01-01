@@ -4,7 +4,9 @@ import DiscountCalculator from 'c/discountCalculator';
 const flushPromises = () => Promise.resolve();
 
 function updateInput(element, name, value) {
-    const input = element.shadowRoot.querySelector(`lightning-input[name="${name}"]`);
+    const inputIndex = name === 'price' ? 0 : 1;
+    const input = element.shadowRoot.querySelectorAll('lightning-input')[inputIndex];
+    expect(input).toBeTruthy();
     input.value = value;
     input.dispatchEvent(new CustomEvent('change'));
 }
