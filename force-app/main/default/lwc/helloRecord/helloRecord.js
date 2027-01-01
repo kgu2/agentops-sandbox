@@ -4,6 +4,7 @@ import { getRecord, getFieldValue } from 'lightning/uiRecordApi';
 import NAME_FIELD from '@salesforce/schema/User.Name';
 
 export default class HelloRecord extends LightningElement {
+    @api cardTitle = 'Hello';
     @api blueGreeting = false;
 
     @wire(getRecord, { recordId: USER_ID, fields: [NAME_FIELD] })
