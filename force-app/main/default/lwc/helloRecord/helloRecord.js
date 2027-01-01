@@ -14,6 +14,10 @@ export default class HelloRecord extends LightningElement {
     }
 
     get greeting() {
+        if (!this.userRecord?.data && !this.userRecord?.error) {
+            return 'Loading your name';
+        }
+
         const name = getFieldValue(this.userRecord?.data, NAME_FIELD);
         return name?.trim() ? `Hello, ${name}` : 'Hello';
     }
