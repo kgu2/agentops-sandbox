@@ -99,7 +99,7 @@ jobs:
           SF_CLIENT_ID: ${{ secrets.SF_CLIENT_ID }}
           SF_USERNAME: ${{ secrets.SF_USERNAME }}
           SF_PRIVATE_KEY: ${{ secrets.SF_PRIVATE_KEY }}
-          EXPECTED_ORG: 0000000000000000000000000000000000000000000000000000000000000000
+          EXPECTED_ORG: 2a2d4be61027e986018dafc216e0cd5eb3baf6ae0962d1c938d8639fdab47ff1
         run: |
           for name in SF_CLIENT_ID SF_USERNAME SF_PRIVATE_KEY; do
             [[ -n "${!name}" ]] || { echo "::error::The secret $name is missing"; exit 1; }
