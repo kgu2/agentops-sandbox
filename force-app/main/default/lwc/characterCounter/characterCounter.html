@@ -1,0 +1,8 @@
+<template>
+    <lightning-textarea
+        label="Enter text"
+        value={text}
+        onchange={handleTextChange}
+    ></lightning-textarea>
+    <p aria-live="polite">{remainingCharacters} characters left</p>
+</template>
