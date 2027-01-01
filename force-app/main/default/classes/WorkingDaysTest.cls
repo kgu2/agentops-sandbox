@@ -25,6 +25,14 @@ private class WorkingDaysTest {
     }
 
     @IsTest
+    static void countsWeekdaysAcrossAnchorFromBefore() {
+        System.assertEquals(
+            3,
+            WorkingDays.count(Date.newInstance(1999, 12, 31), Date.newInstance(2000, 1, 4))
+        );
+    }
+
+    @IsTest
     static void countsLongRangesAndDoesNotExcludeHolidays() {
         System.assertEquals(
             1043,
