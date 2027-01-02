@@ -10,6 +10,11 @@ jest.mock('@salesforce/user/Id', () => ({ default: '005000000000001AAA' }), {
 const getRecordAdapter = registerLdsTestWireAdapter(getRecord);
 
 const flushPromises = () => Promise.resolve();
+const greetingLines = (element) =>
+    Array.from(
+        element.shadowRoot.querySelectorAll('p'),
+        (paragraph) => paragraph.textContent,
+    );
 
 describe('c-hello-record', () => {
     afterEach(() => {
@@ -29,16 +34,17 @@ describe('c-hello-record', () => {
         });
         await flushPromises();
 
-        expect(element.shadowRoot.querySelector('p').textContent).toBe(
+        expect(greetingLines(element)).toEqual([
             'Hello, Jane Smith',
-        );
+            'Nice to see you.',
+        ]);
     });
 
     it('shows the generic greeting before user data is available', () => {
         const element = createElement('c-hello-record', { is: HelloRecord });
         document.body.appendChild(element);
 
-        expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
+        expect(greetingLines(element)).toEqual(['Hello', 'Nice to see you.']);
     });
 
     it('shows the generic greeting for a blank name or a wire error', async () => {
@@ -47,11 +53,11 @@ describe('c-hello-record', () => {
 
         getRecordAdapter.emit({ fields: { Name: { value: '  ' } } });
         await flushPromises();
-        expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
+        expect(greetingLines(element)).toEqual(['Hello', 'Nice to see you.']);
 
         getRecordAdapter.error();
         await flushPromises();
-        expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
+        expect(greetingLines(element)).toEqual(['Hello', 'Nice to see you.']);
     });
 
     it('preserves the card title and icon', () => {
