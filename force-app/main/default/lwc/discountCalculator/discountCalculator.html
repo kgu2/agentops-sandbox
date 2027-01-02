@@ -21,6 +21,7 @@
             <template if:true={finalPrice}>
                 <p>{finalPrice}</p>
             </template>
+            <c-confirm-button label="Clear" onconfirm={handleClear}></c-confirm-button>
         </div>
     </lightning-card>
 </template>

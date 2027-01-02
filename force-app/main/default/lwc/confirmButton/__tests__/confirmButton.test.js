@@ -21,6 +21,30 @@ describe('c-confirm-button', () => {
         );
     });
 
+    it('uses a supplied label before and after confirmation', async () => {
+        const element = createElement('c-confirm-button', {
+            is: ConfirmButton,
+        });
+        element.label = 'Clear';
+        document.body.appendChild(element);
+
+        const clickButton = () =>
+            element.shadowRoot
+                .querySelector('lightning-button')
+                .dispatchEvent(new CustomEvent('click'));
+        const button = element.shadowRoot.querySelector('lightning-button');
+
+        expect(button.label).toBe('Clear');
+
+        clickButton();
+        await flushPromises();
+        expect(button.label).toBe('Click again to confirm');
+
+        clickButton();
+        await flushPromises();
+        expect(button.label).toBe('Clear');
+    });
+
     it('emits confirm only on the second click and resets for the next sequence', async () => {
         const element = createElement('c-confirm-button', {
             is: ConfirmButton,

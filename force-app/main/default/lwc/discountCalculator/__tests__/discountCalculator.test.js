@@ -118,4 +118,41 @@ describe('c-discount-calculator', () => {
         expect(element.shadowRoot.querySelector('p')).toBeNull();
         expect(element.shadowRoot.querySelector('[role="alert"]')).toBeNull();
     });
+
+    it('clears both inputs and the result only after the second Clear click', async () => {
+        const element = createElement('c-discount-calculator', {
+            is: DiscountCalculator,
+        });
+        document.body.appendChild(element);
+
+        updateInput(element, 'price', '100');
+        updateInput(element, 'discount', '10');
+        await flushPromises();
+
+        const inputs = element.shadowRoot.querySelectorAll('lightning-input');
+        const confirmButton = element.shadowRoot.querySelector('c-confirm-button');
+        const button = confirmButton.shadowRoot.querySelector('lightning-button');
+        const clickButton = () => button.dispatchEvent(new CustomEvent('click'));
+
+        expect(button.label).toBe('Clear');
+        expect(element.shadowRoot.querySelector('p').textContent).toBe(
+            'Final price: 90.00',
+        );
+
+        clickButton();
+        await flushPromises();
+        expect(button.label).toBe('Click again to confirm');
+        expect(inputs[0].value).toBe('100');
+        expect(inputs[1].value).toBe('10');
+        expect(element.shadowRoot.querySelector('p').textContent).toBe(
+            'Final price: 90.00',
+        );
+
+        clickButton();
+        await flushPromises();
+        expect(inputs[0].value).toBe('');
+        expect(inputs[1].value).toBe('');
+        expect(element.shadowRoot.querySelector('p')).toBeNull();
+        expect(button.label).toBe('Clear');
+    });
 });

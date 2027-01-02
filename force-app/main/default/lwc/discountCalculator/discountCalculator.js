@@ -14,6 +14,11 @@ export default class DiscountCalculator extends LightningElement {
         this.discountValue = event.target.value;
     }
 
+    handleClear() {
+        this.priceValue = '';
+        this.discountValue = '';
+    }
+
     get priceAmount() {
         return this.parseInput(this.priceValue);
     }
