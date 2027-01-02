@@ -1,4 +1,29 @@
 public class WorkingDays {
+    public static Date add(Date startDate, Integer workingDays) {
+        if (startDate == null || workingDays == null || workingDays < 0) {
+            return null;
+        }
+        if (workingDays == 0) {
+            return startDate;
+        }
+
+        Date result = startDate;
+        Integer remainingDays = workingDays;
+        Date mondayAnchor = Date.newInstance(2000, 1, 3);
+        Integer weekdayOffset = Math.mod(mondayAnchor.daysBetween(startDate), 7);
+        weekdayOffset = Math.mod(weekdayOffset + 7, 7);
+
+        while (remainingDays > 0) {
+            result = result.addDays(1);
+            weekdayOffset = Math.mod(weekdayOffset + 1, 7);
+            if (weekdayOffset < 5) {
+                remainingDays--;
+            }
+        }
+
+        return result;
+    }
+
     public static Integer count(Date firstDay, Date lastDay) {
         if (firstDay == null || lastDay == null || lastDay < firstDay) {
             return 0;
