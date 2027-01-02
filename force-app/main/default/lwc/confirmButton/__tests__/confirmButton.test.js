@@ -21,10 +21,11 @@ describe('c-confirm-button', () => {
         );
     });
 
-    it('emits confirm only on the second click and resets for the next sequence', async () => {
+    it('uses a configured label and resets after each confirmation', async () => {
         const element = createElement('c-confirm-button', {
             is: ConfirmButton,
         });
+        element.initialLabel = 'Clear';
         const confirmHandler = jest.fn();
         element.addEventListener('confirm', confirmHandler);
         document.body.appendChild(element);
@@ -33,6 +34,10 @@ describe('c-confirm-button', () => {
             element.shadowRoot
                 .querySelector('lightning-button')
                 .dispatchEvent(new CustomEvent('click'));
+
+        expect(element.shadowRoot.querySelector('lightning-button').label).toBe(
+            'Clear',
+        );
 
         clickButton();
         await flushPromises();
@@ -45,7 +50,7 @@ describe('c-confirm-button', () => {
         await flushPromises();
         expect(confirmHandler).toHaveBeenCalledTimes(1);
         expect(element.shadowRoot.querySelector('lightning-button').label).toBe(
-            'Delete',
+            'Clear',
         );
 
         clickButton();
@@ -59,7 +64,7 @@ describe('c-confirm-button', () => {
         await flushPromises();
         expect(confirmHandler).toHaveBeenCalledTimes(2);
         expect(element.shadowRoot.querySelector('lightning-button').label).toBe(
-            'Delete',
+            'Clear',
         );
     });
 });
