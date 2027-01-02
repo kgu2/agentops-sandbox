@@ -1,3 +1,7 @@
 .blue-greeting {
     color: #0176d3;
 }
+
+lightning-card.green-card {
+    --slds-c-card-color-background: #f5fff6;
+}
