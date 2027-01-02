@@ -1,0 +1,136 @@
+import { createElement } from 'lwc';
+import SalePriceCalculator from 'c/salePriceCalculator';
+
+const flushPromises = () => Promise.resolve();
+
+function updateInput(element, name, value) {
+    const inputIndex = name === 'price' ? 0 : 1;
+    const input = element.shadowRoot.querySelectorAll('lightning-input')[inputIndex];
+    expect(input).toBeTruthy();
+    input.value = value;
+    input.dispatchEvent(new CustomEvent('change'));
+}
+
+describe('c-sale-price-calculator', () => {
+    afterEach(() => {
+        while (document.body.firstChild) {
+            document.body.removeChild(document.body.firstChild);
+        }
+    });
+
+    it('shows the discounted price to two decimal places', async () => {
+        const element = createElement('c-sale-price-calculator', {
+            is: SalePriceCalculator,
+        });
+        document.body.appendChild(element);
+
+        updateInput(element, 'price', '100');
+        updateInput(element, 'discount', '10');
+        await flushPromises();
+
+        expect(element.shadowRoot.querySelector('p').textContent).toBe(
+            'Final price: 90.00',
+        );
+    });
+
+    it('calculates a fractional price', async () => {
+        const element = createElement('c-sale-price-calculator', {
+            is: SalePriceCalculator,
+        });
+        document.body.appendChild(element);
+
+        updateInput(element, 'price', '19.99');
+        updateInput(element, 'discount', '10');
+        await flushPromises();
+
+        expect(element.shadowRoot.querySelector('p').textContent).toBe(
+            'Final price: 17.99',
+        );
+    });
+
+    it('shows the range error and no price for a discount below zero', async () => {
+        const element = createElement('c-sale-price-calculator', {
+            is: SalePriceCalculator,
+        });
+        document.body.appendChild(element);
+
+        updateInput(element, 'price', '100');
+        updateInput(element, 'discount', '-1');
+        await flushPromises();
+
+        expect(element.shadowRoot.querySelector('[role="alert"]').textContent).toBe(
+            'Enter a discount from 0 to 100',
+        );
+        expect(element.shadowRoot.querySelector('p:not([role="alert"])')).toBeNull();
+    });
+
+    it('shows the range error and no price for a discount above one hundred', async () => {
+        const element = createElement('c-sale-price-calculator', {
+            is: SalePriceCalculator,
+        });
+        document.body.appendChild(element);
+
+        updateInput(element, 'price', '100');
+        updateInput(element, 'discount', '101');
+        await flushPromises();
+
+        expect(element.shadowRoot.querySelector('[role="alert"]').textContent).toBe(
+            'Enter a discount from 0 to 100',
+        );
+        expect(element.shadowRoot.querySelector('p:not([role="alert"])')).toBeNull();
+    });
+
+    it.each([
+        ['0', '100.00'],
+        ['100', '0.00'],
+    ])('accepts the inclusive discount boundary %s', async (discount, expected) => {
+        const element = createElement('c-sale-price-calculator', {
+            is: SalePriceCalculator,
+        });
+        document.body.appendChild(element);
+
+        updateInput(element, 'price', '100');
+        updateInput(element, 'discount', discount);
+        await flushPromises();
+
+        expect(element.shadowRoot.querySelector('p').textContent).toBe(
+            `Final price: ${expected}`,
+        );
+        expect(element.shadowRoot.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it('clears a displayed price when the discount becomes invalid', async () => {
+        const element = createElement('c-sale-price-calculator', {
+            is: SalePriceCalculator,
+        });
+        document.body.appendChild(element);
+
+        updateInput(element, 'price', '100');
+        updateInput(element, 'discount', '10');
+        await flushPromises();
+        expect(element.shadowRoot.querySelector('p').textContent).toBe(
+            'Final price: 90.00',
+        );
+
+        updateInput(element, 'discount', '101');
+        await flushPromises();
+
+        expect(element.shadowRoot.querySelector('[role="alert"]').textContent).toBe(
+            'Enter a discount from 0 to 100',
+        );
+        expect(element.shadowRoot.querySelector('p:not([role="alert"])')).toBeNull();
+    });
+
+    it('does not show a result or range error for incomplete inputs', async () => {
+        const element = createElement('c-sale-price-calculator', {
+            is: SalePriceCalculator,
+        });
+        document.body.appendChild(element);
+
+        updateInput(element, 'discount', '');
+        await flushPromises();
+
+        expect(element.shadowRoot.querySelector('p')).toBeNull();
+        expect(element.shadowRoot.querySelector('[role="alert"]')).toBeNull();
+    });
+});
