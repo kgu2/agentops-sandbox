@@ -137,10 +137,6 @@
                     <name>body</name>
                     <value>newsTabContent</value>
                 </componentInstanceProperties>
-                <componentInstanceProperties>
-                    <name>title</name>
-                    <value>Standard.Tab.news</value>
-                </componentInstanceProperties>
                 <componentName>flexipage:tab</componentName>
                 <identifier>newsTab</identifier>
             </componentInstance>
@@ -232,6 +228,10 @@
             <componentInstance>
                 <componentInstanceProperties>
                     <name>blueGreeting</name>
+                    <value>true</value>
+                </componentInstanceProperties>
+                <componentInstanceProperties>
+                    <name>greenCard</name>
                     <value>true</value>
                 </componentInstanceProperties>
                 <componentName>helloRecord</componentName>
