@@ -1,0 +1,17 @@
+<template>
+    <div class="progress-tracker">
+        <ol class="stage-list" aria-label="Progress stages">
+            <template for:each={stages} for:item="stage">
+                <li key={stage.label} class="stage-item">
+                    <span class={stage.className} aria-current={stage.ariaCurrent}>
+                        <template lwc:if={stage.isComplete}>
+                            <span class="completion-mark" aria-hidden="true">✓</span>
+                        </template>
+                        <span class="stage-name">{stage.label}</span>
+                    </span>
+                </li>
+            </template>
+        </ol>
+        <p class="stage-count">{stageCount}</p>
+    </div>
+</template>
