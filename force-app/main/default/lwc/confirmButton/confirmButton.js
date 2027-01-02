@@ -1,10 +1,12 @@
-import { LightningElement } from 'lwc';
+import { LightningElement, api } from 'lwc';
 
 export default class ConfirmButton extends LightningElement {
+    @api initialLabel = 'Delete';
+
     isConfirming = false;
 
     get buttonLabel() {
-        return this.isConfirming ? 'Click again to confirm' : 'Delete';
+        return this.isConfirming ? 'Click again to confirm' : this.initialLabel;
     }
 
     handleClick() {
