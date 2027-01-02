@@ -1,0 +1,16 @@
+<template>
+    <ul>
+        <template for:each={checklistItems} for:item="item">
+            <li key={item.id}>
+                <lightning-input
+                    type="checkbox"
+                    label={item.label}
+                    checked={item.checked}
+                    data-id={item.id}
+                    onchange={handleCheckboxChange}
+                ></lightning-input>
+            </li>
+        </template>
+    </ul>
+    <p>{completionText}</p>
+</template>
