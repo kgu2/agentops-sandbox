@@ -11,6 +11,13 @@ const getRecordAdapter = registerLdsTestWireAdapter(getRecord);
 
 const flushPromises = () => Promise.resolve();
 
+const expectGreetingAndMessage = (element, greeting) => {
+    const paragraphs = element.shadowRoot.querySelectorAll('p');
+    expect(paragraphs).toHaveLength(2);
+    expect(paragraphs[0].textContent).toBe(greeting);
+    expect(paragraphs[1].textContent).toBe('Nice to see you.');
+};
+
 describe('c-hello-record', () => {
     afterEach(() => {
         while (document.body.firstChild) {
@@ -29,16 +36,14 @@ describe('c-hello-record', () => {
         });
         await flushPromises();
 
-        expect(element.shadowRoot.querySelector('p').textContent).toBe(
-            'Hello, Jane Smith',
-        );
+        expectGreetingAndMessage(element, 'Hello, Jane Smith');
     });
 
     it('shows the generic greeting before user data is available', () => {
         const element = createElement('c-hello-record', { is: HelloRecord });
         document.body.appendChild(element);
 
-        expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
+        expectGreetingAndMessage(element, 'Hello');
     });
 
     it('shows the generic greeting for a blank name or a wire error', async () => {
@@ -47,11 +52,11 @@ describe('c-hello-record', () => {
 
         getRecordAdapter.emit({ fields: { Name: { value: '  ' } } });
         await flushPromises();
-        expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
+        expectGreetingAndMessage(element, 'Hello');
 
         getRecordAdapter.error();
         await flushPromises();
-        expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
+        expectGreetingAndMessage(element, 'Hello');
     });
 
     it('preserves the card title and icon', () => {
