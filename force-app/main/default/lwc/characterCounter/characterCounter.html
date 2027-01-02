@@ -1,0 +1,12 @@
+<template>
+    <lightning-card title="Character Counter">
+        <div class="slds-p-around_medium">
+            <lightning-textarea
+                label="Text"
+                value={text}
+                onchange={handleTextChange}
+            ></lightning-textarea>
+            <p aria-live="polite">{remainingCharacters} characters left</p>
+        </div>
+    </lightning-card>
+</template>
