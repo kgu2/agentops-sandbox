@@ -29,9 +29,27 @@ describe('c-hello-record', () => {
         });
         await flushPromises();
 
-        expect(element.shadowRoot.querySelector('p').textContent).toBe(
-            'Hello, Jane Smith',
-        );
+        const greeting = element.shadowRoot.querySelector('p');
+        expect(greeting.textContent).toBe('Hello, Jane Smith');
+        expect(greeting.classList.contains('slds-text-title_bold')).toBe(true);
+    });
+
+    it('keeps the greeting bold with the blue option disabled and enabled', () => {
+        const defaultElement = createElement('c-hello-record', { is: HelloRecord });
+        document.body.appendChild(defaultElement);
+
+        const defaultGreeting = defaultElement.shadowRoot.querySelector('p');
+        expect(defaultGreeting.textContent).toBe('Hello');
+        expect(defaultGreeting.classList.contains('slds-text-title_bold')).toBe(true);
+        expect(defaultGreeting.classList.contains('blue-greeting')).toBe(false);
+
+        const blueElement = createElement('c-hello-record', { is: HelloRecord });
+        blueElement.blueGreeting = true;
+        document.body.appendChild(blueElement);
+
+        const blueGreeting = blueElement.shadowRoot.querySelector('p');
+        expect(blueGreeting.classList.contains('slds-text-title_bold')).toBe(true);
+        expect(blueGreeting.classList.contains('blue-greeting')).toBe(true);
     });
 
     it('shows the generic greeting before user data is available', () => {
