@@ -6,6 +6,7 @@ import NAME_FIELD from '@salesforce/schema/User.Name';
 export default class HelloRecord extends LightningElement {
     @api blueGreeting = false;
     @api greenCard = false;
+    @api cardTitle = 'Hello';
 
     @wire(getRecord, { recordId: USER_ID, fields: [NAME_FIELD] })
     userRecord;

@@ -54,12 +54,22 @@ describe('c-hello-record', () => {
         expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
     });
 
-    it('preserves the card title and icon', () => {
+    it('preserves the default card title and icon', () => {
         const element = createElement('c-hello-record', { is: HelloRecord });
         document.body.appendChild(element);
 
         const card = element.shadowRoot.querySelector('lightning-card');
         expect(card.title).toBe('Hello');
         expect(card.iconName).toBe('standard:account');
+    });
+
+    it('uses a configured card title without changing the greeting', () => {
+        const element = createElement('c-hello-record', { is: HelloRecord });
+        element.cardTitle = 'Welcome';
+        document.body.appendChild(element);
+
+        const card = element.shadowRoot.querySelector('lightning-card');
+        expect(card.title).toBe('Welcome');
+        expect(element.shadowRoot.querySelector('p').textContent).toBe('Hello');
     });
 });

@@ -10,6 +10,7 @@
         <targetConfig targets="lightning__RecordPage">
             <property name="blueGreeting" type="Boolean" default="false" label="Blue Greeting" />
             <property name="greenCard" type="Boolean" default="false" label="Green Card" />
+            <property name="cardTitle" type="String" default="Hello" label="Card Title" />
         </targetConfig>
     </targetConfigs>
 </LightningComponentBundle>
